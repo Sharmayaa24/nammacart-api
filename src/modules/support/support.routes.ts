@@ -6,7 +6,8 @@ import { authenticate, authorize } from '../../middlewares/auth.middleware';
 import { validate } from '../../middlewares/validate.middleware';
 import { ticketNumber } from '../../lib/codes';
 import { param, q } from '../../lib/http';
-import { notify } from '../../lib/notify';
+import { notify, notifyAdmins } from '../../lib/notify';
+import { EVENTS, emitTo, rooms } from '../../realtime/io';
 import { ApiError } from '../../utils/ApiError';
 import { asyncHandler } from '../../utils/asyncHandler';
 import { created, ok } from '../../utils/response';
@@ -29,6 +30,7 @@ router.post('/', validate(z.object({
     },
     include: listInclude,
   });
+  await notifyAdmins('SUPPORT', `New ticket · ${req.body.priority.toLowerCase()} priority`, `${ticket.ticketNumber}: ${ticket.subject}`, { ticketId: ticket.id });
   created(res, ticket, `Ticket ${ticket.ticketNumber} created`);
 }));
 
@@ -55,14 +57,19 @@ router.post('/:id/messages', validate(z.object({ body: z.string().min(1).max(500
   const ticket = await loadTicket(param(req, 'id'), req.user!);
   if (ticket.status === 'CLOSED') throw ApiError.badRequest('Ticket is closed');
   const isStaff = req.user!.role === 'SUPER_ADMIN';
-  await prisma.$transaction(async (tx) => {
-    await tx.supportMessage.create({ data: { ticketId: ticket.id, senderId: req.user!.id, body: req.body.body } });
+  const message = await prisma.$transaction(async (tx) => {
+    const m = await tx.supportMessage.create({ data: { ticketId: ticket.id, senderId: req.user!.id, body: req.body.body }, include: { sender: { select: { id: true, name: true, role: true } } } });
     await tx.supportTicket.update({
       where: { id: ticket.id },
       data: { status: isStaff && ticket.status === 'OPEN' ? 'IN_PROGRESS' : ticket.status, ...(isStaff && !ticket.assigneeId && { assigneeId: req.user!.id }) },
     });
     if (isStaff) await notify(ticket.userId, 'SUPPORT', 'Support replied', `${ticket.ticketNumber}: ${ticket.subject}`, { ticketId: ticket.id }, tx);
+    else if (ticket.assigneeId) await notify(ticket.assigneeId, 'SUPPORT', 'Customer replied', `${ticket.ticketNumber}: ${ticket.subject}`, { ticketId: ticket.id }, tx);
+    return m;
   });
+  if (!isStaff && !ticket.assigneeId) await notifyAdmins('SUPPORT', 'Customer replied', `${ticket.ticketNumber}: ${ticket.subject}`, { ticketId: ticket.id });
+  // live update for anyone viewing the ticket (the customer and the support team)
+  emitTo([rooms.user(ticket.userId), rooms.admins], EVENTS.supportMessage, { ticketId: ticket.id, message });
   ok(res, await loadTicket(ticket.id, req.user!), 'Message sent');
 }));
 

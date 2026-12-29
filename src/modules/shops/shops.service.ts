@@ -1,5 +1,6 @@
 import { Prisma, ShopStatus } from '@prisma/client';
 import { prisma } from '../../config/database';
+import { notify } from '../../lib/notify';
 import { ApiError } from '../../utils/ApiError';
 import { paged } from '../../utils/pagination';
 
@@ -59,5 +60,12 @@ export async function setStatus(shopId: string, status: ShopStatus) {
   if (status === 'APPROVED') {
     await prisma.user.updateMany({ where: { id: shop.ownerId, status: 'PENDING' }, data: { status: 'ACTIVE' } });
   }
+  const message: Partial<Record<ShopStatus, [string, string]>> = {
+    APPROVED: ['Shop approved 🎉', `${shop.name} is live on NammaCart. Buyers can now find and order from it.`],
+    REJECTED: ['Shop application not approved', `${shop.name} was not approved. Message the NammaCart team for details.`],
+    SUSPENDED: ['Shop suspended', `${shop.name} is hidden from buyers. Message the NammaCart team to resolve this.`],
+  };
+  const m = message[status];
+  if (m) await notify(shop.ownerId, 'SHOP', m[0], m[1], { shopId: shop.id, status });
   return shop;
 }

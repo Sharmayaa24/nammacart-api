@@ -9,3 +9,6 @@ export const BUSINESS = {
   MAX_POINTS_REDEEM_PERCENT: 20,
   RETURN_WINDOW_DAYS: 7,
 };
+
+/** A variant at or below this stock counts as low stock (seller alerts, inventory highlight). */
+export const LOW_STOCK_THRESHOLD = 5;

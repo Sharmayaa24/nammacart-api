@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { Role } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../../config/database';
+import { notify } from '../../lib/notify';
 import { asyncHandler } from '../../utils/asyncHandler';
 import { authenticate, authorize } from '../../middlewares/auth.middleware';
 import { validate } from '../../middlewares/validate.middleware';
@@ -36,7 +37,16 @@ router.get('/admin/all', authenticate, authorize(Role.SUPER_ADMIN), asyncHandler
   ok(res, await svc.listAll({ ...getPagination(req), q: q(req, 'q') }))));
 router.patch('/admin/:id', authenticate, authorize(Role.SUPER_ADMIN),
   validate(z.object({ status: z.enum(['DRAFT', 'ACTIVE', 'INACTIVE', 'OUT_OF_STOCK']).optional(), isFeatured: z.boolean().optional() })),
-  asyncHandler(async (req, res) => ok(res, await prisma.product.update({ where: { id: param(req, 'id') }, data: req.body }), 'Product updated')));
+  asyncHandler(async (req, res) => {
+    const before = await prisma.product.findUnique({ where: { id: param(req, 'id') }, select: { status: true } });
+    const product = await prisma.product.update({ where: { id: param(req, 'id') }, data: req.body, include: { shop: { select: { ownerId: true } } } });
+    if (req.body.status && before && before.status !== req.body.status && ['INACTIVE', 'DRAFT'].includes(req.body.status)) {
+      await notify(product.shop.ownerId, 'SHOP', 'Product hidden by NammaCart', `${product.name} is no longer visible to buyers. Message the NammaCart team for details.`, { productId: product.id });
+    }
+    if (req.body.isFeatured === true) await notify(product.shop.ownerId, 'SHOP', 'Product featured ⭐', `${product.name} is now featured on NammaCart`, { productId: product.id });
+    const { shop: _shop, ...rest } = product;
+    ok(res, rest, 'Product updated');
+  }));
 
 // Public
 router.get('/', asyncHandler(c.list)); // ?q=&shop=&category=&featured=true&sort=&page=&limit=

@@ -141,6 +141,19 @@ enum TicketPriority {
   URGENT
 }
 
+/// Who a chat is between: the NammaCart team and a shop, or a shop and a buyer.
+enum ConversationType {
+  ADMIN_SHOP
+  SHOP_BUYER
+}
+
+/// Which side of a conversation sent a message.
+enum ChatSide {
+  ADMIN
+  SHOP
+  BUYER
+}
+
 // ─────────────────────────────────────────────
 // Users & auth
 // ─────────────────────────────────────────────
@@ -178,6 +191,8 @@ model User {
   notifications  Notification[]
   refreshTokens  RefreshToken[]
   returnRequests ReturnRequest[]
+  buyerConversations Conversation[]
+  chatMessages       ChatMessage[]
 
   @@index([role, status])
   @@map("users")
@@ -187,6 +202,8 @@ model RefreshToken {
   id        String    @id @default(uuid()) @db.Uuid
   userId    String    @db.Uuid
   tokenHash String    @unique
+  /// one login session: every rotated token keeps the family id of the first one
+  familyId  String    @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userAgent String?
   ipAddress String?   @db.VarChar(64)
   expiresAt DateTime
@@ -196,6 +213,7 @@ model RefreshToken {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([familyId])
   @@map("refresh_tokens")
 }
 
@@ -258,6 +276,7 @@ model Shop {
   offers         Offer[]
   promoCodes     PromoCode[]
   subscriptions  ShopSubscription[]
+  conversations  Conversation[]
 
   @@index([ownerId])
   @@index([status, type])
@@ -747,4 +766,45 @@ model Greeting {
 
   @@index([isActive, showFrom, showUntil])
   @@map("greetings")
+}
+
+/// Live chat thread. ADMIN_SHOP: the NammaCart team (any super admin) and a shop's owner.
+/// SHOP_BUYER: a shop's owner and one buyer. One thread per pair, enforced by `key`.
+model Conversation {
+  id                 String           @id @default(uuid()) @db.Uuid
+  key                String           @unique @db.VarChar(120) // "ADMIN_SHOP:<shopId>" | "SHOP_BUYER:<shopId>:<buyerId>"
+  type               ConversationType
+  shopId             String           @db.Uuid
+  buyerId            String?          @db.Uuid // SHOP_BUYER only
+  orderId            String?          @db.Uuid // order the chat was started from, for context
+  lastMessageAt      DateTime         @default(now())
+  lastMessagePreview String?          @db.VarChar(200)
+  lastMessageSide    ChatSide?
+  shopReadAt         DateTime?        // when the shop side last read the thread
+  peerReadAt         DateTime?        // when the other side (admin team / buyer) last read it
+  createdAt          DateTime         @default(now())
+
+  shop     Shop          @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  buyer    User?         @relation(fields: [buyerId], references: [id], onDelete: Cascade)
+  messages ChatMessage[]
+
+  @@index([shopId, lastMessageAt])
+  @@index([buyerId, lastMessageAt])
+  @@index([type, lastMessageAt])
+  @@map("conversations")
+}
+
+model ChatMessage {
+  id             String   @id @default(uuid()) @db.Uuid
+  conversationId String   @db.Uuid
+  senderId       String   @db.Uuid
+  side           ChatSide
+  body           String   @db.VarChar(2000)
+  createdAt      DateTime @default(now())
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User         @relation(fields: [senderId], references: [id])
+
+  @@index([conversationId, createdAt])
+  @@map("chat_messages")
 }

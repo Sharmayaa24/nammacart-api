@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { pushRefresh } from '../../lib/notify';
 import { Role } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../../config/database';
@@ -38,6 +39,7 @@ router.post('/broadcast', authorize(Role.SUPER_ADMIN), validate(z.object({
   const users = await prisma.user.findMany({ where: { status: 'ACTIVE', ...(req.body.role !== 'ALL' && { role: req.body.role }) }, select: { id: true } });
   // Batched insert — for very large audiences, move to a background job
   const result = await prisma.notification.createMany({ data: users.map((u) => ({ userId: u.id, type: 'SYSTEM', title: req.body.title, body: req.body.body })) });
+  pushRefresh(req.body.role === 'ALL' ? undefined : (req.body.role as Role), { title: req.body.title, body: req.body.body });
   ok(res, { sent: result.count }, `Sent to ${result.count} users`);
 }));
 

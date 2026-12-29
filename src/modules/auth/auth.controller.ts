@@ -12,7 +12,7 @@ const refreshTokenOf = (req: Request): string | undefined => req.body?.refreshTo
 export const registerBuyer = async (req: Request, res: Response) => {
   const result = await authService.registerBuyer(req.body);
   setAuthCookies(res, result);
-  created(res, bodyTokens(result), 'Registered successfully');
+  created(res, { ...bodyTokens(result), session: authService.sessionTiming() }, 'Registered successfully');
 };
 
 export const registerSeller = async (req: Request, res: Response) =>
@@ -21,7 +21,7 @@ export const registerSeller = async (req: Request, res: Response) =>
 export const login = async (req: Request, res: Response) => {
   const result = await authService.login(req.body.email, req.body.password, meta(req));
   setAuthCookies(res, result);
-  ok(res, bodyTokens(result), 'Logged in');
+  ok(res, { ...bodyTokens(result), session: authService.sessionTiming() }, 'Logged in');
 };
 
 export const refresh = async (req: Request, res: Response) => {
@@ -30,7 +30,7 @@ export const refresh = async (req: Request, res: Response) => {
   try {
     const result = await authService.refresh(token, { meta: meta(req) });
     setAuthCookies(res, { accessToken: result.accessToken, refreshToken: result.refreshToken ?? token });
-    ok(res, bodyTokens(result));
+    ok(res, { ...bodyTokens(result), session: authService.sessionTiming() }, 'Session refreshed');
   } catch (e) {
     clearAuthCookies(res);
     throw e;
@@ -49,8 +49,9 @@ export const me = async (req: Request, res: Response) => ok(res, await authServi
 /**
  * Single endpoint the front-ends call to validate the session (e.g. on page load).
  * Never 401s: returns `{ authenticated: false }` when logged out, so the UI can pick the guest menu.
+ * `session.accessExpiresAt` tells the client when to call POST /auth/refresh next.
  */
 export const session = async (req: Request, res: Response) => {
-  if (!req.user) return ok(res, { authenticated: false, user: null });
-  ok(res, { authenticated: true, user: await authService.me(req.user.id) });
+  if (!req.user) return ok(res, { authenticated: false, user: null, session: null });
+  ok(res, { authenticated: true, user: await authService.me(req.user.id), session: authService.sessionTiming(req.accessExpiresAt) });
 };

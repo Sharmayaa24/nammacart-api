@@ -40,10 +40,16 @@ router.post('/orders/:orderId/pay', authenticate, authorize(Role.BUYER),
         where: { id: order.id },
         data: { paymentStatus: success ? 'SUCCESS' : 'FAILED', ...(success && order.status === 'PENDING' && { status: 'CONFIRMED' }) },
       });
-      if (success) await notify(order.shop.ownerId, 'ORDER', 'Payment received', `${order.orderNumber} is paid — ₹${order.total}`, { orderId: order.id }, tx);
+      if (success) {
+        await notify(order.shop.ownerId, 'ORDER', 'Payment received', `${order.orderNumber} is paid — ₹${order.total}`, { orderId: order.id }, tx);
+        await notify(order.buyerId, 'PAYMENT', 'Payment successful', `₹${order.total} paid for ${order.orderNumber}`, { orderId: order.id }, tx);
+      }
       return updated;
     });
-    if (!success) throw ApiError.badRequest('Payment failed — please try again');
+    if (!success) {
+      await notify(order.buyerId, 'PAYMENT', 'Payment failed', `Payment for ${order.orderNumber} did not go through. You can retry from the order page.`, { orderId: order.id });
+      throw ApiError.badRequest('Payment failed — please try again');
+    }
     ok(res, result, 'Payment successful');
   }));
 

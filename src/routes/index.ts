@@ -21,6 +21,7 @@ import notificationRoutes from '../modules/notifications/notifications.routes';
 import greetingRoutes from '../modules/greetings/greetings.routes';
 import dashboardRoutes from '../modules/dashboard/dashboard.routes';
 import addressRoutes from '../modules/addresses/addresses.routes';
+import chatRoutes from '../modules/chat/chat.routes';
 
 const router = Router();
 
@@ -46,5 +47,6 @@ router.use('/notifications', notificationRoutes);
 router.use('/greetings', greetingRoutes);
 router.use('/dashboard', dashboardRoutes);
 router.use('/addresses', addressRoutes);
+router.use('/chat', chatRoutes);
 
 export default router;

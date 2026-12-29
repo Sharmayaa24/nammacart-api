@@ -39,9 +39,11 @@ export const readRefreshCookie = (req: Request): string | undefined => req.cooki
  * Removes raw tokens from a JSON payload unless AUTH_TOKENS_IN_BODY=true.
  * Browsers never need them, because the cookies carry the session.
  */
-export function bodyTokens<T extends { accessToken?: string; refreshToken?: string }>(payload: T) {
-  if (env.authTokensInBody) return payload;
+export function bodyTokens<T extends { accessToken?: string; refreshToken?: string; familyId?: string }>(payload: T) {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { accessToken, refreshToken, ...rest } = payload;
+  const { familyId, ...withTokens } = payload; // internal session id, never sent to clients
+  if (env.authTokensInBody) return withTokens;
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { accessToken, refreshToken, ...rest } = withTokens;
   return rest;
 }

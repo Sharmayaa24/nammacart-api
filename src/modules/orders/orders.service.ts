@@ -1,6 +1,6 @@
 import { OrderStatus, PaymentMethod, Prisma } from '@prisma/client';
 import { prisma } from '../../config/database';
-import { BUSINESS } from '../../constants/business';
+import { BUSINESS, LOW_STOCK_THRESHOLD } from '../../constants/business';
 import { orderNumber } from '../../lib/codes';
 import { money } from '../../lib/http';
 import { notify } from '../../lib/notify';
@@ -129,6 +129,8 @@ export async function checkout(userId: string, input: CheckoutInput) {
         throw ApiError.badRequest(`${o.shop.name} does not accept ${method.replace('_', ' ')}`);
       }
 
+      const { ownerId } = await tx.shop.findUniqueOrThrow({ where: { id: o.shop.id }, select: { ownerId: true } });
+
       // Decrement stock only if enough is left (safe under concurrent checkouts)
       for (const item of o.items) {
         const updated = await tx.productVariant.updateMany({
@@ -136,6 +138,14 @@ export async function checkout(userId: string, input: CheckoutInput) {
           data: { stock: { decrement: item.quantity } },
         });
         if (updated.count === 0) throw ApiError.conflict(`"${item.variant.product.name}" just went out of stock`);
+        // alert the seller once, when this sale takes the variant to or below the threshold
+        const before = item.variant.stock;
+        const after = before - item.quantity;
+        if (before > LOW_STOCK_THRESHOLD && after <= LOW_STOCK_THRESHOLD) {
+          const label = `${item.variant.product.name}${item.variant.name ? ` (${item.variant.name})` : ''}`;
+          await notify(ownerId, 'STOCK', after <= 0 ? 'Out of stock' : 'Low stock',
+            after <= 0 ? `${label} is sold out` : `Only ${after} left of ${label}`, { variantId: item.variantId, productId: item.variant.productId }, tx);
+        }
       }
 
       const order = await tx.order.create({
@@ -174,8 +184,7 @@ export async function checkout(userId: string, input: CheckoutInput) {
       if (o.pointsRedeemed > 0) {
         await tx.referralPoint.create({ data: { userId, points: -o.pointsRedeemed, reason: 'REDEEM', orderId: order.id, note: `Redeemed on ${order.orderNumber}` } });
       }
-      const shop = await tx.shop.findUniqueOrThrow({ where: { id: o.shop.id }, select: { ownerId: true } });
-      await notify(shop.ownerId, 'ORDER', 'New order received', `Order ${order.orderNumber} · ₹${o.total}`, { orderId: order.id }, tx);
+      await notify(ownerId, 'ORDER', 'New order received', `Order ${order.orderNumber} · ₹${o.total}`, { orderId: order.id }, tx);
       await notify(userId, 'ORDER', 'Order placed', `${o.shop.name} received your order ${order.orderNumber}`, { orderId: order.id }, tx);
       orders.push(order);
     }

@@ -45,7 +45,8 @@ nammacart-api/
 │   │   ├── deliveries/ returns/   tracking, late deliveries · refund / replacement / late compensation
 │   │   ├── offers/ promo-codes/ referrals/   daily offers · promo + login promos · points ledger
 │   │   ├── reviews/ subscriptions/  verified reviews · wholesale plans & subscriptions
-│   │   ├── support/ notifications/ greetings/   tickets & chat · in-app notifications · festival greetings
+│   │   ├── support/ notifications/ greetings/   tickets · in-app notifications · festival greetings
+│   │   ├── chat/                live chat: admin ↔ shop, shop ↔ buyer
 │   │   └── dashboard/       admin & seller stats, 14-day sales trend, top products
 │   ├── utils/               # ApiError, asyncHandler, tokens (JWT), password, pagination, slugify
 │   ├── types/express.d.ts   # req.user
@@ -56,7 +57,38 @@ nammacart-api/
 
 ## Roles & access
 
-Sessions live in httpOnly cookies (`nc_access` 15 min, `nc_refresh` 30 days) set by login/register. `authenticate` reads a Bearer header first, then the `nc_access` cookie, and silently renews an expired access token from `nc_refresh`. `GET /auth/session` returns `{ authenticated, user }` and never 401s. Cookie-authenticated writes must come from an origin in `CORS_ORIGINS`. `authorize(Role.SUPER_ADMIN | SELLER | BUYER)` guards each route.
+### Sessions and tokens
+
+- **Access token:** a JWT in the httpOnly `nc_access` cookie, valid for **30 seconds** (`JWT_ACCESS_EXPIRES_IN`).
+- **Refresh token:** an opaque token in the httpOnly `nc_refresh` cookie, stored hashed. It is **rotated on every refresh**. All rotations of one login belong to a *family* (one session).
+- **Explicit refresh:** login, register, `GET /auth/session` and `POST /auth/refresh` return `session.accessExpiresAt`. The front-ends call `POST /auth/refresh` about 5 s before it expires. A request that still meets an expired token gets `401 { details.code: "TOKEN_EXPIRED" }`; the client refreshes once and retries. Set `AUTH_SILENT_REFRESH=true` to renew on ordinary requests instead.
+- **Automatic logout:** a refresh is rejected (`401 SESSION_EXPIRED`) when:
+  - the token is unknown or expired;
+  - no refresh happened for `REFRESH_IDLE_MINUTES` (default 30);
+  - an old, already-rotated token is reused. This is treated as theft and ends the whole session.
+
+  The client then logs out in every open tab, and the session's sockets get `session:ended`.
+- **`GET /auth/session`** is called on page load and never 401s. It restores an expired access token from the refresh cookie, which counts as a refresh.
+- **Other rules:** cookie-authenticated writes must come from an origin in `CORS_ORIGINS`. `authorize(Role.SUPER_ADMIN | SELLER | BUYER)` guards each route.
+
+### Realtime (Socket.IO on `/socket.io`)
+
+- **Authentication:** the same cookies (or `auth.token` for apps). Each browser socket is tied to its login session and closed when that session ends.
+- **Rooms:** `user:<id>`, `role:<ROLE>`, `session:<familyId>`.
+- **Events:** `notification:new` / `notification:refresh`, `chat:message` / `chat:read` / `chat:typing`, `support:message`, `session:ended`.
+- **Notifications:** created inside a transaction are pushed only after commit.
+- **Scaling:** for several API instances, add `@socket.io/redis-adapter`.
+
+### Live chat (`/api/v1/chat`)
+
+- **Threads:** one per pair, either NammaCart team ↔ shop (`ADMIN_SHOP`, a shared inbox for all admins) or shop ↔ buyer (`SHOP_BUYER`).
+- **Endpoints:**
+  - `GET /conversations`, `POST /conversations`:
+    - buyer: `{ shopId | orderId }`;
+    - seller: `{ withAdmin }` or `{ orderId }`;
+    - admin: `{ shopId }`.
+  - `GET /conversations/:id/messages?before=`, `POST /conversations/:id/messages`, `POST /conversations/:id/read`, `GET /unread`.
+- **Offline users:** if the recipient is offline, they get one in-app notification per thread.
 
 Locally the storefront (:3000) and the panel (:5173) share one session, because browsers don't separate cookies by port. Logging in or out in one does the same in the other. In production, serve the API on the same registrable domain (e.g. `api.nammacart.com`) and set `COOKIE_DOMAIN=.nammacart.com`.
 Sellers register with a shop that starts as `PENDING`; the account becomes `ACTIVE` when the super admin approves the shop.

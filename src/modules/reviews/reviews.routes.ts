@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { Prisma, Role } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../../config/database';
+import { notify } from '../../lib/notify';
 import { authenticate, authorize } from '../../middlewares/auth.middleware';
 import { validate } from '../../middlewares/validate.middleware';
 import { param } from '../../lib/http';
@@ -42,6 +43,8 @@ router.post('/', authenticate, authorize(Role.BUYER),
       await refreshRating(req.body.productId, tx);
       return r;
     });
+    const product = await prisma.product.findUnique({ where: { id: req.body.productId }, select: { name: true, shop: { select: { ownerId: true } } } });
+    if (product) await notify(product.shop.ownerId, 'REVIEW', `New ${req.body.rating}★ review`, `${product.name}${req.body.title ? ` · “${req.body.title}”` : ''}`, { productId: req.body.productId, reviewId: review.id });
     created(res, review, 'Thanks for your review');
   }));
 
